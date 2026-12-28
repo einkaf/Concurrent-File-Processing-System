@@ -1,131 +1,116 @@
-# Operating Systems
+<h1>
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/header-phone-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/images/header-phone-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/header-wide-dark.svg">
+  <img src="docs/images/header-wide-light.svg" alt="Concurrent File Processing. Six threads, two at a time: six CSV files pass through two calc.sh slots into six result files" width="100%">
+</picture>
+</h1>
 
-Python solution for processing CSV files with prime number calculations using multi-threading and semaphores.
+**Concurrent File Processing** is an Operating Systems exercise in Python. Six CSV files hold the numbers from 1 to 60,000. Each file gets its own thread, every prime goes through an external shell script, and a semaphore lets only two of those calls run at once.
 
-## 📋 Overview
+[How it works](#how-it-works) · [Run it](#run-it) · [Results](#results) · [The code](main.py)
 
-A high-performance CSV processing system that:
-- Processes 6 CSV files containing 60,000 numbers concurrently
-- Identifies prime numbers and performs mathematical operations
-- Enforces resource access control using semaphores
-- Manages file permissions and system-level operations
+## How it works
 
-**Built with:** Multi-threading, semaphores, subprocess management, and OS-level file operations.
+1. **One thread per file.** `main()` starts six threads and waits for all of them with `join()`.
+2. **Find the primes.** Each thread reads its file and keeps the prime numbers.
+3. **Wait for a free slot.** For each prime, the thread calls `calc.sh`, which adds 2. The semaphore has two slots, so the other threads wait.
+4. **Check again.** If the new number is also prime, it stays. `11` becomes `13` and is kept; `50023` becomes `50025` and is dropped.
+5. **Write and lock.** The results are sorted and written to a new file that only its owner can read and write (mode `600`).
 
-## 🚀 Quick Start
-
-```bash
-# Clone and setup
-git clone https://github.com/einkaf/Concurrent-File-Processing-System.git
-cd filename
-mkdir data && cd data
-
-# Copy required scripts
-cp /calc.sh /gencsv.sh .
-chmod +x *.sh
-
-# Generate test data
-./gencsv.sh
-
-# Run the application
-cd ..
-python3 solution.py
-```
-
-## 🔧 Features
-
-| Feature | Description |
-|---|---|
-| **Concurrent Processing** | Multi-threaded file handling for 6 CSV files |
-| **Resource Control** | Semaphore-based access limiting for external scripts |
-| **Prime Detection** | Efficient primality testing algorithm |
-| **Subprocess Integration** | Seamless external script execution |
-| **Permission Management** | Proper file and directory permission handling |
-| **High Performance** | Process 60,000 numbers efficiently |
-
-## 📁 Project Structure
-
-```
-distance-learning-3/
-├── solution.py          # Main application
-├── calc.sh              # External calculation utility
-├── gencsv.sh            # Data generation utility
-├── data/                # Input/output directory
-│   ├── 1-10000.csv      # Input files (6 total)
-│   └── 2-20000.csv      # Output files (6 total)
-└── README.md            # This file
-```
-
-
-
-## 🔐 Initial Configuration
-
-```bash
-# Create project directory with proper permissions
-mkdir -p project/data
-chmod 700 project
-
-# Set up executable permissions
-chmod +x solution.py
-chmod +x calc.sh gencsv.sh
-
-# Output files get restricted permissions (read/write only)
-chmod 600 data/*.csv
-```
-
-## 🧵 Threading & Semaphore Pattern
+This is the part that keeps the line in order:
 
 ```python
-import threading
+CALC_SEMAPHORE = Semaphore(2)
 
-# Limit calc.sh to 2 concurrent calls
-CALC_SEMAPHORE = threading.Semaphore(2)
-
-def process_file(filename):
-    """Process one CSV file in a thread."""
-    for number in read_csv(filename):
-        if is_prime(number):
-            with CALC_SEMAPHORE:
-                result = subprocess.run(['./calc.sh', str(number), '2'])
-    write_output(filename)
-
-# Spawn threads for each file
-threads = []
-for file in input_files:
-    t = threading.Thread(target=process_file, args=(file,))
-    threads.append(t)
-    t.start()
-
-for t in threads:
-    t.join()
+with CALC_SEMAPHORE:
+    result = subprocess.run(
+        ["./calc.sh", str(prime)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
 ```
 
-## 🧪 Verification
+| Topic | Where to look in [`main.py`](main.py) |
+|---|---|
+| Threads | `main()` |
+| Semaphore and subprocess | `process_row()` |
+| File permissions | `process_file()` |
+| Prime test | `is_prime()` |
+
+## Run it
+
+You need Linux and Python 3. The first line of `main.py` asks for `python3.13t`, the free-threaded build; the commands below also work with regular Python 3.13.
+
+**1. Get the code**
 
 ```bash
-# Check code quality
-pylint solution.py
-
-# Verify output file permissions
-ls -l 2*.csv
-
-# Should show: -rw------- (600 permissions)
+git clone https://github.com/einkaf/Concurrent-File-Processing-System.git
+cd Concurrent-File-Processing-System
 ```
 
-## 📝 Code Quality
+**2. Add the two helper scripts.** `calc.sh` and `gencsv.sh` are not part of this repository. These small stand-ins do what `main.py` needs:
 
-- **Comments:** Comprehensive documentation for all functions
-- **Naming conventions:** UPPERCASE constants, snake_case for variables
-- **Indentation:** PEP 8 - 4 spaces
-- **Docstrings:** All functions documented
-- **Linting:** Pass pylint checks
+```bash
+cat > calc.sh <<'EOF'
+#!/bin/sh
+echo $(( $1 + 2 ))
+EOF
 
-## 🐛 Troubleshooting
+cat > gencsv.sh <<'EOF'
+#!/bin/sh
+for start in 1 10001 20001 30001 40001 50001; do
+  end=$((start + 9999))
+  seq "$start" "$end" > "$start-$end.csv"
+done
+EOF
 
-| Issue | Solution |
+chmod +x calc.sh gencsv.sh
+```
+
+**3. Create the input files and start**
+
+```bash
+./gencsv.sh
+python3 main.py
+```
+
+Each thread reports when its file is done, so the order can change from run to run:
+
+```text
+Processed 1-10000.csv -> 2-20000.csv (mode 600 set)
+Processed 30001-40000.csv -> 60002-80000.csv (mode 600 set)
+...
+All files processed.
+```
+
+## Results
+
+With the input files from above, 6,057 primes go through `calc.sh`, and 811 are still prime after adding 2.
+
+| Input file | Primes found | Primes kept |
+|---|--:|--:|
+| `1-10000.csv` | 1,229 | 205 |
+| `10001-20000.csv` | 1,033 | 137 |
+| `20001-30000.csv` | 983 | 125 |
+| `30001-40000.csv` | 958 | 124 |
+| `40001-50000.csv` | 930 | 114 |
+| `50001-60000.csv` | 924 | 106 |
+
+The name of an output file doubles the range of its input: `1-10000.csv` becomes `2-20000.csv`. The numbers inside are not doubled; each one is a prime plus 2.
+
+<details>
+<summary><b>Something does not work?</b></summary>
+
+<br>
+
+| Message | Fix |
 |---|---|
-| "Permission denied" on scripts | Run `chmod +x calc.sh gencsv.sh` |
-| Import errors | Ensure Python 3.7+ installed |
-| Slow performance | Check system resources, verify threading works |
-| Semaphore bottleneck | Verify initialization before thread spawn |
-| File permission errors | Check `chmod 600` on output files |
+| `Permission denied: './calc.sh'` | Run `chmod +x calc.sh gencsv.sh` |
+| `No such file or directory: './calc.sh'` | Start `main.py` from the folder that holds the scripts |
+| `No such file or directory: '1-10000.csv'` | Run `./gencsv.sh` first |
+| `python3.13t: No such file or directory` | Start it with `python3 main.py` |
+
+</details>
